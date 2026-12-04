@@ -82,7 +82,8 @@
       overscroll-behavior: contain;
     }
     #artboard { flex: 0 0 auto; line-height: 0; margin-inline: auto; }
-    #viz-object { display: block; border: 0; width: 100%; height: auto; aspect-ratio: 4096 / 1480; }
+    #viz-mount { display: block; width: 100%; height: 100%; }
+    #viz-mount > svg { display: block; width: 100%; height: 100%; }
     #tooltip {
       position: fixed;
       z-index: 10;
@@ -137,7 +138,7 @@
 
   <main id="stage" aria-label="Interactive cheese Sankey visualization">
     <div id="artboard">
-      <object id="viz-object" data="assets/cheese-viz.svg" type="image/svg+xml" aria-label="A Cheese Pull Across the Globe"></object>
+      <div id="viz-mount" role="img" aria-label="A Cheese Pull Across the Globe"></div>
     </div>
   </main>
   <div id="tooltip" role="status" aria-live="polite"></div>
@@ -146,7 +147,7 @@
   <script>
     (() => {
       const NS = "http://www.w3.org/2000/svg";
-      const object = document.getElementById("viz-object");
+      const svgMount = document.getElementById("viz-mount");
       const artboard = document.getElementById("artboard");
       const stage = document.getElementById("stage");
       const tooltip = document.getElementById("tooltip");
@@ -155,7 +156,7 @@
       const zoomReadout = document.getElementById("zoom-readout");
       const paintSelector = "path,rect,circle,ellipse,line,polyline,polygon";
       const cheezes = new Map();
-      let svgDoc, svgRoot, strandGroup, strandPaths = [], hitPaths = [];
+      let svgRoot, strandGroup, strandPaths = [], hitPaths = [];
       let active = null, pinned = false, zoom = 1, baseWidth = 0;
 
       // Figma's SVG export double-encodes some non-ASCII layer-name characters.
@@ -172,9 +173,11 @@
 
       async function initialise() {
         try {
-          const response = await fetch("data/cheeses.json");
-          if (!response.ok) throw new Error("Could not load cheese details");
-          const cheeses = await response.json();
+          const [dataResponse, svgResponse] = await Promise.all([
+            fetch("data/cheeses.json"), fetch("assets/cheese-viz.svg")
+          ]);
+          if (!dataResponse.ok || !svgResponse.ok) throw new Error("Could not load the visualization files");
+          const cheeses = await dataResponse.json();
           for (const cheese of cheeses) cheezes.set(key(cheese.name), cheese);
           const options = document.getElementById("cheese-list");
           for (const cheese of cheeses) {
@@ -182,8 +185,15 @@
             option.value = cheese.name;
             options.appendChild(option);
           }
-          if (object.contentDocument && object.contentDocument.documentElement) bindSvg();
-          else object.addEventListener("load", bindSvg, { once: true });
+          const svgText = await svgResponse.text();
+          const parsed = new DOMParser().parseFromString(svgText, "image/svg+xml");
+          if (parsed.querySelector("parsererror")) throw new Error("The Figma SVG could not be parsed");
+          svgRoot = document.importNode(parsed.documentElement, true);
+          svgRoot.id = "viz-svg";
+          svgRoot.setAttribute("role", "img");
+          svgRoot.setAttribute("aria-label", "A Cheese Pull Across the Globe");
+          svgMount.appendChild(svgRoot);
+          bindSvg();
         } catch (err) {
           console.error(err);
           error.classList.add("visible");
@@ -192,8 +202,6 @@
 
       function bindSvg() {
         try {
-          svgDoc = object.contentDocument;
-          svgRoot = svgDoc.documentElement;
           const ids = Array.from(svgRoot.querySelectorAll("[id]"));
           const findGroup = prefix => ids.find(el => cleanName(el.id).startsWith(prefix));
           strandGroup = findGroup("Strands — 440 cheeses");
@@ -212,7 +220,7 @@
             path.style.cursor = "crosshair";
 
             // A transparent, non-scaling stroke gives fine strands a laptop-friendly hit area.
-            const hit = svgDoc.createElementNS(NS, "path");
+            const hit = document.createElementNS(NS, "path");
             hit.setAttribute("d", path.getAttribute("d"));
             hit.setAttribute("fill", "none");
             hit.setAttribute("stroke", "#ffffff");
@@ -254,7 +262,6 @@
               activate(target.dataset.cheeseName, true, event);
             }
           });
-          object.addEventListener("load", () => {}, { once: true });
           baseWidth = Math.min(stage.clientWidth, 1800);
           setZoom(1, false);
         } catch (err) {
@@ -350,8 +357,8 @@
       function showTooltip(cheese) {
         const rows = [
           ["Type", cheese.type],
-          ["Family × colour", `${cheese.family} · ${cheese.color}`],
-          ["Family × milk", `${cheese.family} × ${cheese.milk}`],
+          ["Family", cheese.family],
+          ["Milk source", cheese.milk],
           ["Region", cheese.region],
           ["Texture", cheese.texture.length ? cheese.texture.join(", ") : "No texture notes recorded"]
         ];
@@ -375,9 +382,6 @@
 
       function placeTooltip(x, y) {
         if (!tooltip.classList.contains("visible")) return;
-        const objectBounds = object.getBoundingClientRect();
-        x += objectBounds.left;
-        y += objectBounds.top;
         const margin = 12;
         const width = tooltip.offsetWidth;
         const height = tooltip.offsetHeight;
@@ -403,8 +407,8 @@
         const width = Math.max(320, baseWidth * zoom);
         artboard.style.width = `${width}px`;
         artboard.style.height = `${width * 1480 / 4096}px`;
-        object.style.width = `${width}px`;
-        object.style.height = `${width * 1480 / 4096}px`;
+        svgMount.style.width = `${width}px`;
+        svgMount.style.height = `${width * 1480 / 4096}px`;
         zoomReadout.textContent = `${Math.round(zoom * 100)}%`;
         if (center) {
           stage.scrollLeft = Math.max(0, (width - stage.clientWidth) / 2);

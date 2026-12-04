@@ -1,0 +1,441 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#1b1917">
+  <title>A Cheese Pull Across the Globe — Interactive</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --ink: #f3efdf;
+      --muted: #aaa59a;
+      --panel: #24211e;
+      --line: #4b4640;
+      --accent: #e8cf3a;
+      --background: #1b1917;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; }
+    body {
+      color: var(--ink);
+      background: var(--background);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    .toolbar {
+      min-height: 54px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 8px 14px;
+      background: var(--background);
+      border-bottom: 1px solid rgba(255,255,255,.09);
+      position: relative;
+      z-index: 5;
+    }
+    .instructions {
+      color: var(--muted);
+      font-size: 12px;
+      letter-spacing: .015em;
+      flex: 1 1 auto;
+      min-width: 185px;
+    }
+    .search {
+      width: min(265px, 31vw);
+      min-width: 150px;
+      height: 34px;
+      border: 1px solid var(--line);
+      border-radius: 3px;
+      padding: 0 10px;
+      color: var(--ink);
+      background: #11100f;
+      font: inherit;
+      font-size: 12px;
+      outline: none;
+    }
+    .search:focus { border-color: #b8a638; box-shadow: 0 0 0 1px #b8a638; }
+    button {
+      min-width: 34px;
+      height: 34px;
+      padding: 0 10px;
+      border: 1px solid var(--line);
+      border-radius: 3px;
+      color: var(--ink);
+      background: #24211e;
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button:hover { border-color: #b8a638; color: #fff9d6; }
+    .zoom-group { display: flex; gap: 4px; align-items: center; }
+    #zoom-readout { width: 42px; color: var(--muted); font-size: 11px; text-align: center; }
+    #stage {
+      position: relative;
+      width: 100%;
+      height: calc(100% - 54px);
+      overflow: auto;
+      scrollbar-color: #5b554b #201e1b;
+      scrollbar-width: thin;
+      display: flex;
+      align-items: flex-start;
+      justify-content: flex-start;
+      overscroll-behavior: contain;
+    }
+    #artboard { flex: 0 0 auto; line-height: 0; margin-inline: auto; }
+    #viz-object { display: block; border: 0; width: 100%; height: auto; aspect-ratio: 4096 / 1480; }
+    #tooltip {
+      position: fixed;
+      z-index: 10;
+      display: none;
+      width: min(290px, calc(100vw - 24px));
+      padding: 11px 13px 12px;
+      color: var(--ink);
+      background: rgba(24, 22, 20, .97);
+      border: 1px solid #5e5748;
+      box-shadow: 0 8px 26px rgba(0,0,0,.35);
+      pointer-events: none;
+      line-height: 1.45;
+    }
+    #tooltip.visible { display: block; }
+    #tooltip strong { display: block; margin-bottom: 5px; color: #fff9e3; font: 500 14px/1.25 Georgia, serif; }
+    #tooltip .details { color: #c8c2b6; font-size: 11px; }
+    #tooltip .detail { margin-top: 2px; }
+    .error {
+      position: fixed;
+      inset: 54px 0 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      color: var(--muted);
+      font-size: 14px;
+      text-align: center;
+      padding: 24px;
+      background: var(--background);
+    }
+    .error.visible { display: flex; }
+    @media (max-width: 680px) {
+      .toolbar { flex-wrap: wrap; gap: 7px; padding: 8px; }
+      .instructions { flex-basis: 100%; font-size: 11px; }
+      .search { flex: 1; width: auto; }
+      #stage { height: calc(100% - 88px); }
+    }
+  </style>
+</head>
+<body>
+  <header class="toolbar" aria-label="Visualization controls">
+    <div class="instructions">Hover a strand to trace one cheese · click to pin · press Esc to clear</div>
+    <input class="search" id="cheese-search" type="search" list="cheese-list" placeholder="Find a cheese…" aria-label="Find a cheese">
+    <datalist id="cheese-list"></datalist>
+    <div class="zoom-group" aria-label="Zoom controls">
+      <button id="zoom-out" type="button" aria-label="Zoom out">−</button>
+      <span id="zoom-readout" aria-live="polite">100%</span>
+      <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+      <button id="zoom-fit" type="button" aria-label="Fit visualization">Fit</button>
+    </div>
+    <button id="clear" type="button" aria-label="Clear highlighted cheese">Clear</button>
+  </header>
+
+  <main id="stage" aria-label="Interactive cheese Sankey visualization">
+    <div id="artboard">
+      <object id="viz-object" data="assets/cheese-viz.svg" type="image/svg+xml" aria-label="A Cheese Pull Across the Globe"></object>
+    </div>
+  </main>
+  <div id="tooltip" role="status" aria-live="polite"></div>
+  <div class="error" id="load-error">The visualization could not load. Open this folder through a local web server, or publish the folder to GitHub Pages.</div>
+
+  <script>
+    (() => {
+      const NS = "http://www.w3.org/2000/svg";
+      const object = document.getElementById("viz-object");
+      const artboard = document.getElementById("artboard");
+      const stage = document.getElementById("stage");
+      const tooltip = document.getElementById("tooltip");
+      const search = document.getElementById("cheese-search");
+      const error = document.getElementById("load-error");
+      const zoomReadout = document.getElementById("zoom-readout");
+      const paintSelector = "path,rect,circle,ellipse,line,polyline,polygon";
+      const cheezes = new Map();
+      let svgDoc, svgRoot, strandGroup, strandPaths = [], hitPaths = [];
+      let active = null, pinned = false, zoom = 1, baseWidth = 0;
+
+      // Figma's SVG export double-encodes some non-ASCII layer-name characters.
+      function cleanName(value) {
+        try {
+          const bytes = Array.from(value, ch => ch.charCodeAt(0));
+          if (bytes.some(code => code > 255)) return value;
+          return decodeURIComponent(bytes.map(code => "%" + code.toString(16).padStart(2, "0")).join(""));
+        } catch (_) { return value; }
+      }
+      const splitId = value => cleanName(value || "").split(" · ");
+      const key = value => String(value || "").trim().toLocaleLowerCase();
+      const escapeRegExp = value => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+      async function initialise() {
+        try {
+          const response = await fetch("data/cheeses.json");
+          if (!response.ok) throw new Error("Could not load cheese details");
+          const cheeses = await response.json();
+          for (const cheese of cheeses) cheezes.set(key(cheese.name), cheese);
+          const options = document.getElementById("cheese-list");
+          for (const cheese of cheeses) {
+            const option = document.createElement("option");
+            option.value = cheese.name;
+            options.appendChild(option);
+          }
+          if (object.contentDocument && object.contentDocument.documentElement) bindSvg();
+          else object.addEventListener("load", bindSvg, { once: true });
+        } catch (err) {
+          console.error(err);
+          error.classList.add("visible");
+        }
+      }
+
+      function bindSvg() {
+        try {
+          svgDoc = object.contentDocument;
+          svgRoot = svgDoc.documentElement;
+          const ids = Array.from(svgRoot.querySelectorAll("[id]"));
+          const findGroup = prefix => ids.find(el => cleanName(el.id).startsWith(prefix));
+          strandGroup = findGroup("Strands — 440 cheeses");
+          if (!strandGroup) throw new Error("The exported strand group was not found");
+          strandPaths = Array.from(strandGroup.children).filter(el => el.localName === "path");
+          if (strandPaths.length !== 440) console.warn("Expected 440 cheese strands; found", strandPaths.length);
+
+          for (const path of strandPaths) {
+            const [name] = splitId(path.id);
+            const cheese = cheezes.get(key(name));
+            if (!cheese) continue;
+            path.dataset.cheeseName = cheese.name;
+            path.setAttribute("tabindex", "0");
+            path.setAttribute("role", "button");
+            path.setAttribute("aria-label", `Highlight ${cheese.name}`);
+            path.style.cursor = "crosshair";
+
+            // A transparent, non-scaling stroke gives fine strands a laptop-friendly hit area.
+            const hit = svgDoc.createElementNS(NS, "path");
+            hit.setAttribute("d", path.getAttribute("d"));
+            hit.setAttribute("fill", "none");
+            hit.setAttribute("stroke", "#ffffff");
+            hit.setAttribute("stroke-opacity", "0");
+            hit.setAttribute("stroke-width", "14");
+            hit.setAttribute("vector-effect", "non-scaling-stroke");
+            hit.setAttribute("pointer-events", "stroke");
+            hit.setAttribute("tabindex", "0");
+            hit.setAttribute("role", "button");
+            hit.setAttribute("aria-label", `Highlight ${cheese.name}`);
+            hit.dataset.cheeseName = cheese.name;
+            hit.style.cursor = "crosshair";
+            strandGroup.appendChild(hit);
+            hitPaths.push(hit);
+          }
+
+          svgRoot.addEventListener("pointerover", event => {
+            const target = event.target.closest?.("[data-cheese-name]");
+            if (!target || pinned) return;
+            activate(target.dataset.cheeseName, false, event);
+          });
+          svgRoot.addEventListener("pointermove", event => {
+            if (active && !pinned) placeTooltip(event.clientX, event.clientY);
+          });
+          svgRoot.addEventListener("pointerleave", () => {
+            if (!pinned) clearHighlight();
+          });
+          svgRoot.addEventListener("click", event => {
+            const target = event.target.closest?.("[data-cheese-name]");
+            if (!target) return;
+            const name = target.dataset.cheeseName;
+            if (pinned && active && key(active.name) === key(name)) clearHighlight();
+            else activate(name, true, event);
+          });
+          svgRoot.addEventListener("keydown", event => {
+            const target = event.target.closest?.("[data-cheese-name]");
+            if (target && (event.key === "Enter" || event.key === " ")) {
+              event.preventDefault();
+              activate(target.dataset.cheeseName, true, event);
+            }
+          });
+          object.addEventListener("load", () => {}, { once: true });
+          baseWidth = Math.min(stage.clientWidth, 1800);
+          setZoom(1, false);
+        } catch (err) {
+          console.error(err);
+          error.classList.add("visible");
+        }
+      }
+
+      function findSemanticId(name) {
+        const normalized = name.trim();
+        const suffix = new RegExp("^" + escapeRegExp(normalized) + "_\\d+$");
+        return Array.from(svgRoot.querySelectorAll("[id]")).filter(el => {
+          const id = cleanName(el.id);
+          return id === normalized || suffix.test(id);
+        });
+      }
+
+      function addIds(set, names) {
+        for (const name of names) for (const el of findSemanticId(name)) set.add(el);
+      }
+
+      function addGroupMatches(set, groupName, exactNames = [], prefixes = []) {
+        const group = findSemanticId(groupName)[0];
+        if (!group) return;
+        const suffix = base => new RegExp("^" + escapeRegExp(base) + "_\\d+$");
+        for (const el of group.querySelectorAll("[id]")) {
+          const id = cleanName(el.id);
+          if (exactNames.some(name => id === name || suffix(name).test(id)) || prefixes.some(prefix => id.startsWith(prefix))) set.add(el);
+        }
+      }
+
+      function relatedElements(cheese) {
+        const selected = new Set();
+        const type = cheese.type;
+        const family = cheese.family;
+        const color = cheese.color;
+        const milk = cheese.milk;
+        const region = cheese.region;
+
+        // The original texture word cloud groups labels under cheese type.
+        addIds(selected, [`Type · ${type}`]);
+        addGroupMatches(selected, "Texture", [], cheese.texture.map(word => `word · ${type} · ${word} ·`));
+        addIds(selected, [`Family · ${family}`, `Milk breakdown · ${family}`]);
+        addIds(selected, [`Milk · ${milk}`, `Milk label · ${milk}`, `Region · ${region}`, `Region figures · ${region}`]);
+        addIds(selected, [`legend name · ${color}`, `legend count · ${color}`]);
+
+        addGroupMatches(selected, "Bars · Type", [`${type} · ${color}`]);
+        addGroupMatches(selected, "Bars · Family × Colour", [`${family} · ${color}`]);
+        addGroupMatches(selected, "Gutter · Family × Colour strips", [`strip · ${family} · ${color}`]);
+        addGroupMatches(selected, "Bars · Family × Milk", [`${family} · ${color}`]);
+        addGroupMatches(selected, "Stripes · Milk", [`stripe · ${family} × ${milk}`, `gap · ${family} × ${milk}`]);
+        addGroupMatches(selected, "Bars · Milk", [`${milk} · ${color}`]);
+        addGroupMatches(selected, "Bars · Region", [`${region} · ${color}`]);
+        addGroupMatches(selected, "Stripes · Region", [`stripe · ${region}`]);
+        addGroupMatches(selected, "Geography", [], [`Map dots · ${region}`, `Inset dots · ${region}`]);
+        return selected;
+      }
+
+      function setLeafOpacity(element, opacity) {
+        if (element.matches?.(paintSelector)) element.style.opacity = opacity;
+        for (const leaf of element.querySelectorAll(paintSelector)) leaf.style.opacity = opacity;
+      }
+
+      function resetSvgOpacity() {
+        for (const leaf of svgRoot.querySelectorAll(paintSelector)) leaf.style.opacity = "";
+        for (const path of strandPaths) {
+          path.style.strokeWidth = "";
+          path.style.vectorEffect = "";
+        }
+        if (hitPaths.length) for (const path of strandPaths) strandGroup.insertBefore(path, hitPaths[0]);
+      }
+
+      function activate(name, pin, event) {
+        const cheese = cheezes.get(key(name));
+        if (!cheese) return;
+        active = cheese;
+        pinned = pin;
+        resetSvgOpacity();
+        for (const leaf of svgRoot.querySelectorAll(paintSelector)) leaf.style.opacity = ".13";
+        for (const el of relatedElements(cheese)) setLeafOpacity(el, "1");
+
+        const path = strandPaths.find(el => key(el.dataset.cheeseName) === key(cheese.name));
+        if (path) {
+          path.style.opacity = "1";
+          path.style.strokeWidth = "2.8px";
+          path.style.vectorEffect = "non-scaling-stroke";
+          strandGroup.appendChild(path);
+        }
+        showTooltip(cheese);
+        if (event && Number.isFinite(event.clientX)) placeTooltip(event.clientX, event.clientY);
+      }
+
+      function showTooltip(cheese) {
+        const rows = [
+          ["Type", cheese.type],
+          ["Family × colour", `${cheese.family} · ${cheese.color}`],
+          ["Family × milk", `${cheese.family} × ${cheese.milk}`],
+          ["Region", cheese.region],
+          ["Texture", cheese.texture.length ? cheese.texture.join(", ") : "No texture notes recorded"]
+        ];
+        tooltip.replaceChildren();
+        const title = document.createElement("strong");
+        title.textContent = cheese.name;
+        const details = document.createElement("div");
+        details.className = "details";
+        for (const [label, value] of rows) {
+          const row = document.createElement("div");
+          row.className = "detail";
+          row.textContent = `${label}: ${value}`;
+          details.appendChild(row);
+        }
+        tooltip.append(title, details);
+        tooltip.classList.add("visible");
+        tooltip.style.left = "auto";
+        tooltip.style.right = "12px";
+        tooltip.style.top = "64px";
+      }
+
+      function placeTooltip(x, y) {
+        if (!tooltip.classList.contains("visible")) return;
+        const objectBounds = object.getBoundingClientRect();
+        x += objectBounds.left;
+        y += objectBounds.top;
+        const margin = 12;
+        const width = tooltip.offsetWidth;
+        const height = tooltip.offsetHeight;
+        let left = x + 16;
+        let top = y + 16;
+        if (left + width > innerWidth - margin) left = x - width - 16;
+        if (top + height > innerHeight - margin) top = y - height - 16;
+        tooltip.style.left = `${Math.max(margin, left)}px`;
+        tooltip.style.right = "auto";
+        tooltip.style.top = `${Math.max(margin, top)}px`;
+      }
+
+      function clearHighlight() {
+        active = null;
+        pinned = false;
+        if (svgRoot) resetSvgOpacity();
+        tooltip.classList.remove("visible");
+      }
+
+      function setZoom(value, center = true) {
+        zoom = Math.max(1, Math.min(2.6, value));
+        if (!baseWidth) baseWidth = Math.min(stage.clientWidth, 1800);
+        const width = Math.max(320, baseWidth * zoom);
+        artboard.style.width = `${width}px`;
+        artboard.style.height = `${width * 1480 / 4096}px`;
+        object.style.width = `${width}px`;
+        object.style.height = `${width * 1480 / 4096}px`;
+        zoomReadout.textContent = `${Math.round(zoom * 100)}%`;
+        if (center) {
+          stage.scrollLeft = Math.max(0, (width - stage.clientWidth) / 2);
+          stage.scrollTop = Math.max(0, (width * 1480 / 4096 - stage.clientHeight) / 2);
+        }
+      }
+
+      document.getElementById("zoom-in").addEventListener("click", () => setZoom(zoom + .2));
+      document.getElementById("zoom-out").addEventListener("click", () => setZoom(zoom - .2));
+      document.getElementById("zoom-fit").addEventListener("click", () => setZoom(1, false));
+      document.getElementById("clear").addEventListener("click", () => { clearHighlight(); search.value = ""; });
+      search.addEventListener("change", () => {
+        const cheese = cheezes.get(key(search.value));
+        if (cheese) activate(cheese.name, true);
+      });
+      search.addEventListener("keydown", event => {
+        if (event.key === "Enter") {
+          const cheese = cheezes.get(key(search.value));
+          if (cheese) { activate(cheese.name, true); search.blur(); }
+        }
+      });
+      document.addEventListener("keydown", event => {
+        if (event.key === "Escape") { clearHighlight(); search.value = ""; }
+        if ((event.key === "+" || event.key === "=") && document.activeElement !== search) setZoom(zoom + .2);
+        if (event.key === "-" && document.activeElement !== search) setZoom(zoom - .2);
+      });
+      window.addEventListener("resize", () => {
+        if (zoom === 1) setZoom(1, false);
+      });
+      initialise();
+    })();
+  </script>
+</body>
+</html>
